@@ -50,3 +50,11 @@ Open the deployed HTTPS URL on both devices, sign in with the same account, and 
 ## Browser smoke test
 
 `npx playwright install chromium` then `npm run test:e2e`. The two-device browser test uses mocked Supabase endpoints; it does not require credentials and checks failed-send recovery, cross-device polling, Unicode, copy, clear, history search, favorites, reuse, deletion, responsive layout, persistent theme, sidebar resizing/collapse, preview versus latest, keyboard search and sign-out. Verify live Realtime against the actual Supabase project after deploying.
+
+## Original image transfers (v2.2)
+
+Attach, drop, or paste images in the existing Send panel. The optional text becomes the batch caption. Select one image or a group of any count (up to 50 MB each, up to 1 GB per batch, subject to the account's remaining storage quota). Images remain private in Supabase Storage; the original binary is never resized or converted. Previews are independent thumbnails, never the download source. Clipboard image sources may already have been converted by the device; attach the actual file when byte-for-byte original fidelity is needed.
+
+After all objects exist with the expected sizes, the batch becomes visible to both devices in the common history. Each download is checked against its SHA-256 digest; group downloads use a standard uncompressed ZIP. Files are visible for 48 hours after sending. A scheduled Edge Function runs every 15 minutes to remove expired groups and abandoned pending uploads older than four hours.
+
+Apply the file transfer migration, deploy the cleanup function, then apply the scheduler migration. The random scheduler token is generated in Vault, never in the frontend. The cleanup endpoint verifies this token server-side. The client uses only the project publishable key and the signed-in user's session. The text workflow remains unchanged.

@@ -1,6 +1,6 @@
 import React from 'react';
 
-export type IconName = 'bridge' | 'copy' | 'send' | 'trash' | 'clipboard' | 'logout' | 'check' | 'history' | 'star' | 'search' | 'expand' | 'sun' | 'moon' | 'x' | 'clock' | 'lock' | 'sidebar' | 'chevron' | 'arrow-left' | 'refresh' | 'draft';
+export type IconName = 'bridge' | 'copy' | 'send' | 'trash' | 'clipboard' | 'logout' | 'check' | 'history' | 'star' | 'search' | 'expand' | 'sun' | 'moon' | 'x' | 'clock' | 'lock' | 'sidebar' | 'chevron' | 'arrow-left' | 'refresh' | 'draft' | 'image' | 'attach' | 'download';
 export function Icon({ name }: { name: IconName }) {
   const paths: Record<IconName, React.ReactNode> = {
     bridge: <><rect x="3" y="4" width="13" height="13" rx="3"/><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M10 12h7m-3-3 3 3-3 3"/></>,
@@ -23,6 +23,9 @@ export function Icon({ name }: { name: IconName }) {
     chevron: <path d="m9 10 3 3 3-3"/>,
     'arrow-left': <path d="M19 12H5m7-7-7 7 7 7"/>,
     refresh: <path d="M20 7v5h-5M4 17v-5h5M5 8a8 8 0 0 1 15-1m-1 9a8 8 0 0 1-15 1"/>,
+    image: <><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 16-6-6L5 20"/></>,
+    attach: <path d="m21 11-9.2 9.2a5 5 0 0 1-7.1-7.1L15 2.8a3.5 3.5 0 0 1 5 5L9.7 18.1a2 2 0 0 1-2.8-2.8L16 6.2"/>,
+    download: <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>,
     draft: <><path d="M12 20H4V4h12v5M9 8h3m-3 4h3m1 8 7-7-3-3-7 7v3h3Z"/></>,
   };
   return <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
