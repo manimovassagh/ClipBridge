@@ -4,21 +4,13 @@ import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { supabase } from './supabase';
 import { MAX_LENGTH, characterCount, validateText } from './text';
 import './style.css';
+import { copyAll } from './copy';
+import { History } from './history';
+import { Icon } from './icon';
 
 type Clip = { content: string; updated_at: string };
 type Connection = 'connecting' | 'live' | 'polling';
 
-function Icon({ name }: { name: 'copy' | 'send' | 'trash' | 'clipboard' | 'logout' | 'check' }) {
-  const paths = {
-    copy: <><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></>,
-    send: <><path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13"/></>,
-    trash: <><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></>,
-    clipboard: <><rect x="8" y="2" width="8" height="5" rx="1"/><path d="M8 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M8 12h8m-8 4h6"/></>,
-    logout: <><path d="M10 17l5-5-5-5m5 5H3m11-8h5a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-5"/></>,
-    check: <path d="m5 12 4 4L19 6"/>,
-  };
-  return <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{paths[name]}</svg>;
-}
 
 function Brand() {
   return <div className="brand"><div className="mark"><Icon name="clipboard"/></div><span>ClipBridge</span></div>;
@@ -54,6 +46,7 @@ function Login({ client }: { client: SupabaseClient }) {
 function Clipboard({ client, session }: { client: SupabaseClient; session: Session }) {
   const uid = session.user.id;
   const [draft, setDraft] = useState('');
+  const [tab, setTab] = useState<'clipboard' | 'history'>('clipboard');
   const [clip, setClip] = useState<Clip | null>(null);
   const [connection, setConnection] = useState<Connection>('connecting');
   const [loading, setLoading] = useState(true);
@@ -133,32 +126,8 @@ function Clipboard({ client, session }: { client: SupabaseClient; session: Sessi
     const content = clip?.content;
     if (!content) return;
     setError(''); setNotice('');
-    const count = characterCount(content).toLocaleString();
-    const copied = () => setNotice('Copied all ' + count + ' characters.');
-    // Use the entire stored value, never the currently visible or selected portion.
-    try {
-      await navigator.clipboard.writeText(content);
-      copied();
-      return;
-    } catch {
-      // Older browsers and managed devices can deny Clipboard API access.
-      // Select the full readonly field explicitly and try the legacy copy action.
-      const field = received.current;
-      if (field && field.value === content) {
-        field.focus({ preventScroll: true });
-        field.select();
-        field.setSelectionRange(0, field.value.length);
-        try {
-          if (document.execCommand('copy')) {
-            copied();
-            return;
-          }
-        } catch { /* Leave the whole text selected for the user's Copy command. */ }
-        setNotice('All ' + count + ' characters selected. Use your device’s Copy command.');
-      } else {
-        setError('Could not copy. Please try again.');
-      }
-    }
+    try { setNotice(await copyAll(content, received.current)); }
+    catch { setError('Could not copy. Please try again.'); }
   }
   async function signOut() {
     setError('');
@@ -171,7 +140,12 @@ function Clipboard({ client, session }: { client: SupabaseClient; session: Sessi
       <div className="connection" role="status"><span className={'dot ' + (readError ? 'offline' : connection === 'live' ? 'live' : 'polling')}/>{readError ? 'Connection interrupted' : connection === 'live' ? 'Live sync' : 'Auto sync'}</div>
       <div className="account"><span title={session.user.email}>{session.user.email}</span><button className="icon-btn" type="button" onClick={signOut} title="Sign out" aria-label="Sign out"><Icon name="logout"/></button></div>
     </div>
-    <div className="intro"><h1>Your shared clipboard.</h1><p>Paste on one device. Copy on the other.</p></div>
+    <div className="intro"><h1>{tab === 'clipboard' ? 'Your shared clipboard.' : 'Your text history.'}</h1><p>{tab === 'clipboard' ? 'Paste on one device. Copy on the other.' : 'Find, copy or save any of your previous texts.'}</p></div>
+    <nav className="tabs" aria-label="Workspace">
+      <button type="button" className={tab === 'clipboard' ? 'tab active' : 'tab'} aria-current={tab === 'clipboard' ? 'page' : undefined} onClick={() => setTab('clipboard')}><Icon name="clipboard"/>Clipboard</button>
+      <button type="button" className={tab === 'history' ? 'tab active' : 'tab'} aria-current={tab === 'history' ? 'page' : undefined} onClick={() => setTab('history')}><Icon name="history"/>History</button>
+    </nav>
+    <div hidden={tab !== 'clipboard'}>
     <div className="workspace">
       <section className="panel">
         <form onSubmit={send} className="panel-form">
@@ -193,7 +167,9 @@ function Clipboard({ client, session }: { client: SupabaseClient; session: Sessi
     <div className="feedback" aria-live="polite">
       {error || readError ? <p className="error" role="alert">{error || readError}</p> : notice ? <p className="notice"><Icon name="check"/>{notice}</p> : null}
     </div>
-    <p className="privacy-note">Only the latest text is stored in your account. Clear it when you’re done.</p>
+    <p className="privacy-note">Sent text is saved privately in History. Clear resets the current clipboard only.</p>
+    </div>
+    {tab === 'history' && <History client={client} uid={uid} onReuse={content => { if (draft && draft !== content && !window.confirm('Replace your unsent draft with this saved text?')) return; setDraft(content); setTab('clipboard'); setNotice('Text loaded into your draft.'); setError(''); }}/>}
   </>;
 }
 
@@ -212,7 +188,7 @@ function App() {
       : loading ? <p className="muted" role="status">Loading…</p>
       : session ? <Clipboard key={session.user.id} client={supabase} session={session}/>
       : <Login client={supabase}/>}
-  </main><footer>ClipBridge</footer></div>;
+  </main><footer>ClipBridge <span>· v2.0</span></footer></div>;
 }
 
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);
