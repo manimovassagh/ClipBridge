@@ -1,6 +1,6 @@
 # ClipBridge
 
-A minimal private, cross-device text clipboard. Sign in with the same account on your phone and computer, paste and send text, then copy it on the other device. Every send replaces the current text and archives distinct sent texts privately. History includes search, favorites, full-text copy, reuse as a draft, and individual deletion. No sharing links or separate server.
+A focused, private, cross-device text clipboard. Sign in with the same account on your phone and computer, paste and send text, then copy it on the other device. Every send replaces the current text and archives distinct sent texts privately. History includes search, favorites, full-text copy, reuse as a draft, and individual deletion. The history sidebar is always visible on desktop, with one-click copying and favorites, and appears below the editors on mobile. Both light and dark themes, history width and collapse state are saved locally. No sharing links or separate server.
 
 **Stack:** React, TypeScript, Vite, Supabase Auth + PostgreSQL + Realtime, Vercel.
 
@@ -35,7 +35,7 @@ Open the deployed HTTPS URL on both devices, sign in with the same account, and 
 - No public registration UI or cross-account sharing. RLS restricts each account to its own clipboard and history rows.
 - History preserves sent text until the user individually deletes it. Clear only empties the current clipboard; it does not delete history. Identical consecutive sends are not duplicated. Text is not end-to-end encrypted; provider backups may have separate retention.
 - The latest send wins. Send preserves whitespace and Unicode. The message limit is 100,000 Unicode characters. Larger pastes remain visible but are not sent, with an explicit limit notice. Sending checks the full saved value and copying copies the entire received text, not merely the portion displayed.
-- The site reads no device clipboard automatically: use Paste and Copy explicitly.
+- The site reads no device clipboard automatically: use Paste and Copy explicitly. Keyboard shortcuts: Ctrl/⌘+K to search history, Ctrl/⌘+Enter to send, Ctrl/⌘+Shift+Enter to copy the displayed full text. Select a history item to preview it; Back to latest returns to the current clipboard without re-sending anything.
 - Sessions persist in the browser; sign out on shared devices. Use only company-approved, non-sensitive data on company devices/services.
 - Configuration is baked into the static build; redeploy after changing environment variables.
 
@@ -49,4 +49,4 @@ Open the deployed HTTPS URL on both devices, sign in with the same account, and 
 
 ## Browser smoke test
 
-`npx playwright install chromium` then `npm run test:e2e`. The two-device browser test uses mocked Supabase endpoints; it does not require credentials and checks failed-send recovery, cross-device polling, Unicode, copy, clear, history search, favorites, reuse, deletion, responsive layout and sign-out. Verify live Realtime against the actual Supabase project after deploying.
+`npx playwright install chromium` then `npm run test:e2e`. The two-device browser test uses mocked Supabase endpoints; it does not require credentials and checks failed-send recovery, cross-device polling, Unicode, copy, clear, history search, favorites, reuse, deletion, responsive layout, persistent theme, sidebar resizing/collapse, preview versus latest, keyboard search and sign-out. Verify live Realtime against the actual Supabase project after deploying.

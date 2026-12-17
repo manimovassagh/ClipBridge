@@ -1,7 +1,7 @@
 import { expect, test, type BrowserContext } from '@playwright/test';
 
 test('phone sends, desktop receives and copies, then clears', async ({ browser }) => {
-  test.setTimeout(60000);
+  test.setTimeout(90000);
   const uid = '626ff7da-b39b-4c84-87ba-ba3e169bedab';
   const user = { id: uid, aud: 'authenticated', role: 'authenticated', email: 'test@example.com', app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString() };
   const enc = (obj: object) => Buffer.from(JSON.stringify(obj)).toString('base64url');
@@ -54,7 +54,8 @@ test('phone sends, desktop receives and copies, then clears', async ({ browser }
     await page.getByLabel('Email').fill('test@example.com');
     await page.getByLabel('Password').fill('test-password');
     await page.getByRole('button', { name: 'Sign in' }).click();
-    await expect(page.getByRole('heading', { name: 'Your shared clipboard.' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Send text', exact:true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'History', exact:true })).toBeVisible();
   }
   const prompt = '  START\n' + 'Fotorealistisches Bild – سلام دنیا 👋\n'.repeat(1500) + 'END_MARKER_12345  ';
   await phone.getByLabel('Text to send').fill(prompt);
@@ -92,38 +93,81 @@ test('phone sends, desktop receives and copies, then clears', async ({ browser }
   await phone.getByLabel('Text to send').fill('Short second prompt');
   await phone.getByRole('button', {name:'Send text'}).click();
   await expect(phone.getByLabel('Received text')).toHaveValue('Short second prompt');
-  if (process.env.CAPTURE_MOCKUPS) await pc.screenshot({path:'/tmp/clipbridge-v2-clipboard-desktop.png',fullPage:true});
-  if (process.env.CAPTURE_MOCKUPS) await phone.screenshot({path:'/tmp/clipbridge-v2-clipboard-mobile.png',fullPage:true});
-  await pc.getByRole('button', {name:'History',exact:true}).click();
-  await expect(pc.getByLabel('History text')).toHaveCount(2);
-  if (process.env.CAPTURE_MOCKUPS) await pc.screenshot({path:'/tmp/clipbridge-v2-history-desktop.png',fullPage:true});
-  // Textarea value is authoritative; locate exact card via search instead of preview text.
+  await expect(pc.getByLabel('Received text')).toHaveValue('Short second prompt',{timeout:12000});
+  await expect(pc.locator('.history-row')).toHaveCount(2,{timeout:12000});
+  // The sidebar and both editors are visible without switching tabs.
+  await expect(pc.getByRole('heading',{name:'History',exact:true})).toBeVisible();
+  await expect(pc.getByRole('heading',{name:'Send text',exact:true})).toBeVisible();
+  await expect(pc.getByRole('heading',{name:'Received text',exact:true})).toBeVisible();
+  // Theme and sidebar size/collapse work and persist in the local browser.
+  const oldTheme = await pc.locator('html').getAttribute('data-theme');
+  await pc.getByRole('button',{name:oldTheme==='dark'?'Switch to light theme':'Switch to dark theme'}).click();
+  await expect(pc.locator('html')).toHaveAttribute('data-theme',oldTheme==='dark'?'light':'dark');
+  const oldWidth = Number(await pc.getByRole('separator').getAttribute('aria-valuenow'));
+  await pc.getByRole('separator').focus();
+  await pc.keyboard.press('ArrowRight');
+  await expect(pc.getByRole('separator')).toHaveAttribute('aria-valuenow',String(oldWidth+16));
+  await pc.getByRole('button',{name:'Collapse history'}).click();
+  await expect(pc.getByRole('heading',{name:'History',exact:true})).toBeHidden();
+  await pc.getByRole('button',{name:'Expand history'}).click();
+  await expect(pc.getByRole('heading',{name:'History',exact:true})).toBeVisible();
+  await pc.keyboard.press('Control+k');
+  await expect(pc.getByLabel('Search history')).toBeFocused();
+  // Direct history copy falls back to the full visible preview when permission is denied.
   await pc.getByLabel('Search history').fill('END_MARKER_12345');
-  await expect(pc.getByLabel('History text')).toHaveCount(1);
-  await expect(pc.getByLabel('History text')).toHaveValue(prompt);
-  await pc.getByRole('button', {name:'Add to favorites'}).click();
-  await expect(pc.getByRole('button', {name:'Remove from favorites'})).toBeVisible();
-  await pc.getByLabel('Search history').clear();
-  await pc.getByRole('button', {name:'Favorites',exact:true}).click();
-  await expect(pc.getByLabel('History text')).toHaveCount(1);
-  await expect(pc.getByLabel('History text')).toHaveValue(prompt);
-  await pc.getByRole('button', {name:'Copy text',exact:true}).click();
+  await expect(pc.locator('.history-row')).toHaveCount(1);
+  await pc.getByRole('button',{name:'Copy saved text'}).click();
   await expect(pc.getByText(/All .* characters selected\./)).toBeVisible();
-  expect(await pc.getByLabel('History text').evaluate((el: HTMLTextAreaElement) => [el.selectionStart,el.selectionEnd])).toEqual([0,prompt.length]);
-  await pc.getByRole('button', {name:'Use as draft'}).click();
+  await expect(pc.getByLabel('Received text')).toHaveValue(prompt);
+  expect(await pc.getByLabel('Received text').evaluate((el: HTMLTextAreaElement) => [el.selectionStart,el.selectionEnd])).toEqual([0,prompt.length]);
+  await expect(pc.getByRole('heading',{name:'History preview'})).toBeVisible();
+  await pc.getByRole('button',{name:'Add to favorites'}).click();
+  await expect(pc.getByRole('button',{name:'Remove from favorites'})).toBeVisible();
+  await pc.getByLabel('Search history').clear();
+  await pc.getByRole('button',{name:'Favorites',exact:true}).click();
+  await expect(pc.locator('.history-row')).toHaveCount(1);
+  await pc.getByRole('button',{name:'Use as draft'}).click();
   await expect(pc.getByLabel('Text to send')).toHaveValue(prompt);
-  await phone.getByRole('button', {name:'History',exact:true}).click();
-  await phone.getByRole('button', {name:'Favorites',exact:true}).click();
-  await expect(phone.getByLabel('History text')).toHaveValue(prompt);
-  if (process.env.CAPTURE_MOCKUPS) await phone.screenshot({path:'/tmp/clipbridge-v2-history-mobile.png',fullPage:true});
+  await pc.getByRole('button',{name:'Back to latest'}).click();
+  await expect(pc.getByLabel('Received text')).toHaveValue('Short second prompt');
+  // A normal one-click history copy must not replace the live received panel.
+  await pc.evaluate(() => { delete (navigator.clipboard as unknown as Record<string,unknown>).writeText; });
+  await pc.getByRole('button',{name:'Copy saved text'}).click();
+  await expect(pc.getByText(/Copied all .* characters\./)).toBeVisible();
+  expect(await pc.evaluate(() => navigator.clipboard.readText())).toBe(prompt);
+  await expect(pc.getByLabel('Received text')).toHaveValue('Short second prompt');
+  await pc.keyboard.press('Control+Shift+Enter');
+  await expect(pc.getByText('Copied all 19 characters.')).toBeVisible();
+  expect(await pc.evaluate(() => navigator.clipboard.readText())).toBe('Short second prompt');
+  // Mobile history is on the same page. Refresh after other-device favorite.
+  await phone.getByRole('button',{name:'Refresh history'}).click();
+  await phone.getByRole('button',{name:'Favorites',exact:true}).click();
+  await expect(phone.locator('.history-row')).toHaveCount(1,{timeout:12000});
+  await phone.getByRole('button',{name:/Preview saved text/}).click();
+  await expect(phone.getByLabel('Received text')).toHaveValue(prompt);
   await expect(phone.locator('body')).toHaveJSProperty('scrollWidth',390);
-  await phone.getByRole('button', {name:'Expand',exact:true}).click();
-  await expect(phone.getByRole('button', {name:'Collapse',exact:true})).toBeVisible();
-  phone.once('dialog', d => d.accept());
-  await phone.getByRole('button', {name:'Delete history item'}).click();
-  await expect(phone.getByRole('heading', {name:'No favorites yet'})).toBeVisible();
-  await phone.getByRole('button', {name:'All texts',exact:true}).click();
-  await expect(phone.getByLabel('History text')).toHaveValue('Short second prompt');
+  await phone.setViewportSize({width:320,height:780});
+  await expect(phone.locator('body')).toHaveJSProperty('scrollWidth',320);
+  await phone.setViewportSize({width:390,height:844});
+  phone.once('dialog',d=>d.accept());
+  await phone.getByRole('button',{name:'Delete history item'}).click();
+  await expect(phone.getByRole('heading',{name:'No favorites yet'})).toBeVisible();
+  await expect(phone.getByLabel('Received text')).toHaveValue('Short second prompt');
+  await phone.getByRole('button',{name:'All texts',exact:true}).click();
+  await expect(phone.locator('.history-row')).toHaveCount(1);
+  if (process.env.CAPTURE_MOCKUPS) {
+    await phone.getByLabel('Text to send').fill('Erstelle ein fotorealistisches Produktbild eines grauen Lammfell-Sitzbezugs. Natürliche Beleuchtung, klare Fellstruktur, keine Logos.');
+    await phone.screenshot({path:'/tmp/clipbridge-v21-mobile.png',fullPage:true});
+    await pc.getByLabel('Text to send').fill('Erstelle eine fotorealistische Aufnahme eines modernen Autoinnenraums.\n\nDer graue Sitzbezug soll vollständig sichtbar sein. Natürliches Tageslicht, keine Logos.');
+    await pc.getByRole('button',{name:'All texts',exact:true}).click();
+    await pc.getByRole('button',{name:'Refresh history'}).click();
+    await expect(pc.locator('.history-row')).toHaveCount(1);
+    await pc.screenshot({path:'/tmp/clipbridge-v21-desktop.png',fullPage:true});
+  }
+  await pc.reload();
+  await expect(pc.getByRole('heading',{name:'History',exact:true})).toBeVisible();
+  await expect(pc.locator('html')).toHaveAttribute('data-theme',oldTheme==='dark'?'light':'dark');
+  await expect(pc.getByRole('separator')).toHaveAttribute('aria-valuenow',String(oldWidth+16));
   await pc.getByRole('button', {name:'Sign out'}).click();
   await expect(pc.getByRole('heading', {name:'Sign in'})).toBeVisible();
   await desktop.close(); await mobile.close();

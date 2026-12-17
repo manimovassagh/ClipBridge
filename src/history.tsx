@@ -1,44 +1,30 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState, type RefObject } from 'react';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { Icon } from './icon';
-import { copyAll } from './copy';
 import { characterCount } from './text';
 
-type Entry = { id: string; content: string; created_at: string; is_favorite: boolean };
+export type Entry = { id: string; content: string; created_at: string; is_favorite: boolean };
 const PAGE_SIZE = 10;
-
-function HistoryItem({ entry, busy, onFavorite, onDelete, onReuse }: {
-  entry: Entry; busy: boolean; onFavorite: () => void; onDelete: () => void; onReuse: () => void;
-}) {
-  const field = useRef<HTMLTextAreaElement>(null);
-  const [expanded, setExpanded] = useState(false);
-  const [notice, setNotice] = useState('');
-  const [copyError, setCopyError] = useState(false);
-  const date = new Date(entry.created_at);
-  async function copy() {
-    setCopyError(false);
-    try { setNotice(await copyAll(entry.content, field.current)); }
-    catch { setCopyError(true); setNotice('Could not copy. Please try again.'); }
-  }
-  return <article className="history-item">
-    <div className="history-item-top">
-      <div className="entry-meta"><time dateTime={entry.created_at}>{date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })} · {date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time><span>{characterCount(entry.content).toLocaleString()} characters</span></div>
-      <div className="entry-tools">
-        <button type="button" className={'icon-btn favorite-btn ' + (entry.is_favorite ? 'favorited' : '')} disabled={busy} aria-label={entry.is_favorite ? 'Remove from favorites' : 'Add to favorites'} aria-pressed={entry.is_favorite} title={entry.is_favorite ? 'Remove from favorites' : 'Add to favorites'} onClick={onFavorite}><Icon name="star"/></button>
-        <button type="button" className="icon-btn delete-btn" disabled={busy} aria-label="Delete history item" title="Delete history item" onClick={onDelete}><Icon name="trash"/></button>
-      </div>
-    </div>
-    <textarea ref={field} aria-label="History text" readOnly value={entry.content} dir="auto" spellCheck={false} className={'history-text ' + (expanded ? 'expanded' : '')}/>
-    <div className="history-actions">
-      <button className="primary compact" type="button" onClick={copy}><Icon name="copy"/>Copy text</button>
-      <button className="secondary" type="button" onClick={onReuse}>Use as draft</button>
-      <button className="text-button expand-btn" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Collapse' : 'Expand'} <Icon name="expand"/></button>
-    </div>
-    {notice && <p className={copyError ? 'error history-feedback' : 'notice history-feedback'} role="status">{notice}</p>}
-  </article>;
+const timeFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+export function timeLabel(value: string) { return timeFormat.format(new Date(value)); }
+export function dayLabel(value: string) {
+  const date = new Date(value), today = new Date(), yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (date.toDateString() === today.toDateString()) return 'Today';
+  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' }).format(date);
+}
+function snippet(value: string) {
+  const lines = value.trim().split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  const first = lines[0] || 'Saved text';
+  const title = Array.from(first).slice(0, 47).join('');
+  const rest = Array.from(first).slice(47).join('').trim() || lines.slice(1).join(' ');
+  return { title: title + (characterCount(first) > 47 ? '…' : ''), preview: Array.from(rest).slice(0, 120).join('') };
 }
 
-export function History({ client, uid, onReuse }: { client: SupabaseClient; uid: string; onReuse: (content: string) => void }) {
+// Keep the sidebar loaded on the current screen; reload immediately after a new
+// transfer and on focus, with a slower background reconciliation for favorites.
+export function useHistory(client: SupabaseClient, uid: string, revision: string | undefined) {
   const [filter, setFilter] = useState<'all' | 'favorites'>('all');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(0);
@@ -49,7 +35,7 @@ export function History({ client, uid, onReuse }: { client: SupabaseClient; uid:
   const [busy, setBusy] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   useEffect(() => {
-    let alive = true;
+    let active = true;
     let request = 0;
     async function load() {
       const current = ++request;
@@ -58,60 +44,80 @@ export function History({ client, uid, onReuse }: { client: SupabaseClient; uid:
         if (filter === 'favorites') query = query.eq('is_favorite', true);
         if (search.trim()) query = query.ilike('content', '%' + search.trim().replace(/[\\%_]/g, '\\$&') + '%');
         const { data, error } = await query.order('created_at', { ascending: false }).order('id', { ascending: false }).range(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
-        if (!alive || request !== current) return;
+        if (!active || current !== request) return;
         if (error) throw error;
         const entries = (data ?? []) as Entry[];
-        if (entries.length === 0 && page > 0) { setPage(p => p - 1); return; }
-        setRows(entries.slice(0, PAGE_SIZE));
-        setHasMore(entries.length > PAGE_SIZE);
-        setError('');
-      } catch {
-        if (alive && request === current) setError('Could not load history. Please retry.');
-      } finally { if (alive && request === current) setLoading(false); }
+        if (!entries.length && page > 0) { setPage(p => p - 1); return; }
+        setRows(entries.slice(0, PAGE_SIZE)); setHasMore(entries.length > PAGE_SIZE); setError('');
+      } catch { if (active && current === request) setError('Could not load history.'); }
+      finally { if (active && current === request) setLoading(false); }
     }
-    setLoading(true);
-    const timer = window.setTimeout(load, search.trim() ? 250 : 0);
-    const interval = window.setInterval(() => { if (!document.hidden) void load(); }, 15000);
+    const timer = window.setTimeout(load, search.trim() ? 200 : 0);
+    const interval = window.setInterval(() => { if (!document.hidden) void load(); }, 30000);
     const focus = () => { if (!document.hidden) void load(); };
     window.addEventListener('focus', focus);
     document.addEventListener('visibilitychange', focus);
-    return () => { alive = false; window.clearTimeout(timer); window.clearInterval(interval); window.removeEventListener('focus', focus); document.removeEventListener('visibilitychange', focus); };
-  }, [client, uid, search, filter, page, refreshKey]);
-
-  async function favorite(entry: Entry) {
+    return () => { active = false; window.clearTimeout(timer); window.clearInterval(interval); window.removeEventListener('focus', focus); document.removeEventListener('visibilitychange', focus); };
+  }, [client, uid, filter, search, page, revision, refreshKey]);
+  function updateSearch(value: string) { setLoading(true); setSearch(value); setPage(0); }
+  function updateFilter(value: 'all' | 'favorites') { if (value !== filter || page !== 0) { setLoading(true); setFilter(value); setPage(0); } }
+  function goToPage(value: number) { setLoading(true); setPage(value); }
+  async function favorite(entry: Entry): Promise<Entry | null> {
+    if (busy) return null;
     setBusy(true); setError('');
     try {
       const { data, error } = await client.from('clipboard_history').update({ is_favorite: !entry.is_favorite }).eq('user_id', uid).eq('id', entry.id).select('id,is_favorite').single();
       if (error || !data) throw error ?? new Error('Missing history item');
-      setRows(current => current.map(item => item.id === entry.id ? { ...item, is_favorite: data.is_favorite } : item));
+      const updated = { ...entry, is_favorite: data.is_favorite };
+      setRows(current => current.map(item => item.id === entry.id ? updated : item).filter(item => filter !== 'favorites' || item.is_favorite));
       setRefreshKey(key => key + 1);
-    } catch { setError('Could not update favorites. Please retry.'); }
+      return updated;
+    } catch { setError('Could not update favorites.'); return null; }
     finally { setBusy(false); }
   }
-  async function remove(entry: Entry) {
-    if (!window.confirm('Delete this saved text from history? This cannot be undone.')) return;
+  async function remove(entry: Entry): Promise<boolean> {
+    if (busy || !window.confirm('Delete this saved text from history? This cannot be undone.')) return false;
     setBusy(true); setError('');
     try {
       const { data, error } = await client.from('clipboard_history').delete().eq('user_id', uid).eq('id', entry.id).select('id').single();
       if (error || !data) throw error ?? new Error('Missing history item');
-      setRows(current => current.filter(item => item.id !== entry.id));
-      setRefreshKey(key => key + 1);
-    } catch { setError('Could not delete the text. Please retry.'); }
+      setRows(current => current.filter(item => item.id !== entry.id)); setRefreshKey(key => key + 1); return true;
+    } catch { setError('Could not delete the text.'); return false; }
     finally { setBusy(false); }
   }
-  return <section className="history-panel" aria-label="Text history">
-    <div className="history-toolbar">
-      <div className="history-filters" aria-label="Filter history">
-        <button type="button" aria-pressed={filter === 'all'} className={filter === 'all' ? 'filter active' : 'filter'} onClick={() => {setFilter('all'); setPage(0);}}>All texts</button>
-        <button type="button" aria-pressed={filter === 'favorites'} className={filter === 'favorites' ? 'filter active' : 'filter'} onClick={() => {setFilter('favorites'); setPage(0);}}><Icon name="star"/>Favorites</button>
-      </div>
-      <label className="search-box"><Icon name="search"/><input type="search" aria-label="Search history" placeholder="Search your texts…" value={search} onChange={e => {setSearch(e.target.value); setPage(0);}}/></label>
+  return { rows, filter, search, page, hasMore, loading, error, busy, updateSearch, updateFilter, goToPage, favorite, remove, retry: () => setRefreshKey(key => key + 1) };
+}
+export type HistoryState = ReturnType<typeof useHistory>;
+
+export function History({ history, activeId, onSelect, onCopy, onFavorite, onCollapse, searchRef, shortcut }: {
+  history: HistoryState; activeId?: string; onSelect: (entry: Entry) => void; onCopy: (entry: Entry) => void;
+  onFavorite: (entry: Entry) => void; onCollapse: () => void; searchRef: RefObject<HTMLInputElement | null>; shortcut: string;
+}) {
+  const groups = useMemo(() => history.rows.reduce<{ label: string; entries: Entry[] }[]>((acc, item) => {
+    const label = dayLabel(item.created_at), last = acc[acc.length - 1];
+    if (last?.label === label) last.entries.push(item); else acc.push({ label, entries: [item] });
+    return acc;
+  }, []), [history.rows]);
+  return <aside className="history-pane" aria-label="Text history">
+    <div className="history-controls">
+      <div className="history-heading"><h2><Icon name="history"/>History</h2><div className="head-actions"><button className="icon-btn" type="button" title="Refresh history" aria-label="Refresh history" onClick={history.retry}><Icon name="refresh"/></button><button className="icon-btn desktop-only" type="button" title="Collapse history" aria-label="Collapse history" onClick={onCollapse}><Icon name="sidebar"/></button></div></div>
+      <label className="search-box"><Icon name="search"/><input ref={searchRef} type="search" aria-label="Search history" placeholder="Search all texts" value={history.search} onChange={e => history.updateSearch(e.target.value)}/><kbd>{shortcut} K</kbd></label>
+      <div className="history-filters" aria-label="Filter history"><button type="button" aria-pressed={history.filter === 'all'} className={history.filter === 'all' ? 'filter active' : 'filter'} onClick={() => history.updateFilter('all')}>All texts</button><button type="button" aria-pressed={history.filter === 'favorites'} className={history.filter === 'favorites' ? 'filter active' : 'filter'} onClick={() => history.updateFilter('favorites')}><Icon name="star"/>Favorites</button></div>
     </div>
-    {error && <div className="history-error" role="alert"><span>{error}</span><button className="secondary" type="button" onClick={() => setRefreshKey(key => key + 1)}>Retry</button></div>}
-    {loading && <p className="history-loading" role="status">Loading history…</p>}
-    {!loading && !error && rows.length === 0 && <div className="history-empty"><div className="panel-icon"><Icon name={filter === 'favorites' ? 'star' : 'history'}/></div><h2>{search.trim() ? 'No matching texts' : filter === 'favorites' ? 'No favorites yet' : 'No saved texts yet'}</h2><p>{search.trim() ? 'Try another search.' : filter === 'favorites' ? 'Star a text to find it here.' : 'Your sent texts will appear here automatically.'}</p></div>}
-    {!loading && <div className="history-list">{rows.map(entry => <HistoryItem key={entry.id} entry={entry} busy={busy} onFavorite={() => void favorite(entry)} onDelete={() => void remove(entry)} onReuse={() => onReuse(entry.content)}/>)}</div>}
-    {!loading && (page > 0 || hasMore) && <div className="pagination"><button type="button" className="secondary" disabled={page === 0} onClick={() => setPage(p => p-1)}>Previous</button><span>Page {page + 1}</span><button type="button" className="secondary" disabled={!hasMore} onClick={() => setPage(p => p+1)}>Next</button></div>}
-    <p className="privacy-note history-privacy">History is private to your account. Delete saved texts here when you no longer need them.</p>
-  </section>;
+    <div className="history-scroll" aria-busy={history.loading}>
+      {history.error && <div className="history-error" role="alert">{history.error}<button className="secondary" type="button" onClick={history.retry}>Retry</button></div>}
+      {history.loading ? <p className="history-loading" role="status">Loading history…</p> : !history.error && history.rows.length === 0 ? <div className="history-empty"><Icon name={history.filter === 'favorites' ? 'star' : 'history'}/><h3>{history.search.trim() ? 'No matching texts' : history.filter === 'favorites' ? 'No favorites yet' : 'No saved texts yet'}</h3><p>{history.search.trim() ? 'Try another search.' : history.filter === 'favorites' ? 'Star any saved text.' : 'Sent texts appear here automatically.'}</p></div> : groups.map(group => <section key={group.label} className="history-group"><h3>{group.label}</h3>{group.entries.map(entry => {
+        const { title, preview } = snippet(entry.content);
+        return <article className={'history-row'+(entry.id === activeId ? ' selected' : '')} key={entry.id} data-history-id={entry.id}>
+          <button type="button" className="history-select" aria-label={'Preview saved text: ' + title} aria-current={entry.id === activeId ? 'true' : undefined} onClick={() => onSelect(entry)}>
+            <span className="history-title" dir="auto">{title}</span>{preview && <span className="history-preview" dir="auto">{preview}</span>}
+            <span className="history-meta"><time dateTime={entry.created_at}>{timeLabel(entry.created_at)}</time><span className="meta-dot"/>{characterCount(entry.content).toLocaleString()} chars</span>
+          </button>
+          <div className="history-actions"><button type="button" className={'icon-btn favorite-btn'+(entry.is_favorite ? ' favorited' : '')} aria-label={entry.is_favorite ? 'Remove from favorites' : 'Add to favorites'} aria-pressed={entry.is_favorite} disabled={history.busy} title={entry.is_favorite ? 'Remove from favorites' : 'Add to favorites'} onClick={() => onFavorite(entry)}><Icon name="star"/></button><button type="button" className="icon-btn" aria-label="Copy saved text" title="Copy full saved text" onClick={() => onCopy(entry)}><Icon name="copy"/></button></div>
+        </article>;
+      })}</section>)}
+      {!history.loading && (history.page > 0 || history.hasMore) && <div className="pagination"><button className="secondary" type="button" disabled={history.page === 0} onClick={() => history.goToPage(history.page-1)}>Previous</button><span>{history.page+1}</span><button className="secondary" type="button" disabled={!history.hasMore} onClick={() => history.goToPage(history.page+1)}>Next</button></div>}
+    </div>
+    <div className="history-footer"><span><Icon name="lock"/>Private to your account</span></div>
+  </aside>;
 }
