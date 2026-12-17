@@ -34,7 +34,7 @@ Open the deployed HTTPS URL on both devices, sign in with the same account, and 
 
 - No public registration UI, no cross-account sharing, and no clipboard history. RLS restricts each account to its own unique row.
 - Text is stored in Supabase until replaced or cleared. It is not end-to-end encrypted. Clear removes the current text from the active database; provider backups may have separate retention.
-- The latest send wins. Send preserves whitespace and Unicode. The message limit is 100,000 characters.
+- The latest send wins. Send preserves whitespace and Unicode. The message limit is 100,000 Unicode characters. Larger pastes remain visible but are not sent, with an explicit limit notice. Sending checks the full saved value and copying copies the entire received text, not merely the portion displayed.
 - The site reads no device clipboard automatically: use Paste and Copy explicitly.
 - Sessions persist in the browser; sign out on shared devices. Use only company-approved, non-sensitive data on company devices/services.
 - Configuration is baked into the static build; redeploy after changing environment variables.

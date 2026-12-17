@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { supabase } from './supabase';
-import { MAX_LENGTH, validateText } from './text';
+import { MAX_LENGTH, characterCount, validateText } from './text';
 import './style.css';
 
 type Clip = { content: string; updated_at: string };
@@ -62,6 +62,8 @@ function Clipboard({ client, session }: { client: SupabaseClient; session: Sessi
   const [notice, setNotice] = useState('');
   const [readError, setReadError] = useState('');
   const received = useRef<HTMLTextAreaElement>(null);
+  const draftCount = characterCount(draft);
+  const receivedCount = characterCount(clip?.content ?? '');
   const reload = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
@@ -107,10 +109,15 @@ function Clipboard({ client, session }: { client: SupabaseClient; session: Sessi
   async function publish(content: string) {
     setBusy(true); setError(''); setNotice('');
     try {
-      const { error } = await client.from('clipboards').upsert({ user_id: uid, content }, { onConflict: 'user_id' });
+      const { data, error } = await client.from('clipboards').upsert({ user_id: uid, content }, { onConflict: 'user_id' }).select('content,updated_at').single();
       if (error) throw error;
+      if (data?.content !== content) {
+        setError('The stored text does not match your original. Your draft has been kept.');
+        return false;
+      }
+      setClip(data);
       await reload.current();
-      setNotice(content ? 'Sent to your devices.' : 'Clipboard cleared.');
+      setNotice(content ? 'Sent all ' + characterCount(content).toLocaleString() + ' characters.' : 'Clipboard cleared.');
       return true;
     } catch { setError('Could not save your clipboard. Please try again.'); return false; }
     finally { setBusy(false); }
@@ -123,14 +130,34 @@ function Clipboard({ client, session }: { client: SupabaseClient; session: Sessi
     if (await publish(original)) setDraft(current => current === original ? '' : current);
   }
   async function copy() {
-    if (!clip?.content) return;
+    const content = clip?.content;
+    if (!content) return;
+    setError(''); setNotice('');
+    const count = characterCount(content).toLocaleString();
+    const copied = () => setNotice('Copied all ' + count + ' characters.');
+    // Use the entire stored value, never the currently visible or selected portion.
     try {
-      await navigator.clipboard.writeText(clip.content);
-      setNotice('Copied to your clipboard.');
+      await navigator.clipboard.writeText(content);
+      copied();
+      return;
     } catch {
-      received.current?.focus();
-      received.current?.select();
-      setNotice('Text selected. Use your device’s Copy command.');
+      // Older browsers and managed devices can deny Clipboard API access.
+      // Select the full readonly field explicitly and try the legacy copy action.
+      const field = received.current;
+      if (field && field.value === content) {
+        field.focus({ preventScroll: true });
+        field.select();
+        field.setSelectionRange(0, field.value.length);
+        try {
+          if (document.execCommand('copy')) {
+            copied();
+            return;
+          }
+        } catch { /* Leave the whole text selected for the user's Copy command. */ }
+        setNotice('All ' + count + ' characters selected. Use your device’s Copy command.');
+      } else {
+        setError('Could not copy. Please try again.');
+      }
     }
   }
   async function signOut() {
@@ -150,17 +177,17 @@ function Clipboard({ client, session }: { client: SupabaseClient; session: Sessi
         <form onSubmit={send} className="panel-form">
           <div className="panel-header"><div><h2>Send text</h2><p>Share with your other devices.</p></div><div className="panel-icon"><Icon name="send"/></div></div>
           <label htmlFor="draft" className="sr-only">Text to send</label>
-          <textarea id="draft" value={draft} dir="auto" placeholder="Paste your text here…" onChange={e => { setDraft(e.target.value); setError(''); }} maxLength={MAX_LENGTH} spellCheck={false} />
-          <div className="field-footer"><span>{draft.length.toLocaleString()} characters</span><button className="text-button" type="button" onClick={() => setDraft('')} disabled={!draft}>Reset</button></div>
-          <button type="submit" className="primary" disabled={busy || !draft.trim()}><Icon name="send"/>{busy ? 'Saving…' : 'Send text'}</button>
+          <textarea id="draft" value={draft} dir="auto" placeholder="Paste your text here…" onChange={e => { setDraft(e.target.value); setError(''); }} spellCheck={false} />
+          <div className="field-footer"><span className={draftCount > MAX_LENGTH ? 'error' : undefined}>{draftCount.toLocaleString()} characters{draftCount > MAX_LENGTH ? ' · over 100,000 limit' : ''}</span><button className="text-button" type="button" onClick={() => setDraft('')} disabled={!draft}>Reset</button></div>
+          <button type="submit" className="primary" disabled={busy || !draft.trim() || draftCount > MAX_LENGTH}><Icon name="send"/>{busy ? 'Saving…' : 'Send text'}</button>
         </form>
       </section>
       <section className="panel">
         <div className="panel-header"><div><h2>Received text</h2><p>{clip?.content ? 'Ready to copy.' : 'Your latest text appears here.'}</p></div><div className="panel-icon"><Icon name="copy"/></div></div>
         <label htmlFor="received" className="sr-only">Received text</label>
         <textarea id="received" ref={received} value={clip?.content ?? ''} readOnly dir="auto" placeholder={loading ? 'Loading…' : 'Nothing received yet.'} className="received" spellCheck={false} />
-        <div className="field-footer"><span>{clip?.content ? 'Updated ' + new Date(clip.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Empty clipboard'}</span><button className="text-button" type="button" disabled={busy || !clip?.content} onClick={() => void publish('')}><Icon name="trash"/> Clear</button></div>
-        <button type="button" className="primary" disabled={!clip?.content} onClick={copy}><Icon name="copy"/>Copy text</button>
+        <div className="field-footer"><span>{clip?.content ? receivedCount.toLocaleString() + ' characters · ' + new Date(clip.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Empty clipboard'}</span><button className="text-button" type="button" disabled={busy || !clip?.content} onClick={() => void publish('')}><Icon name="trash"/> Clear</button></div>
+        <button type="button" className="primary" disabled={!clip?.content} onClick={copy}><Icon name="copy"/>Copy all text</button>
       </section>
     </div>
     <div className="feedback" aria-live="polite">

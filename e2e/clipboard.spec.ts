@@ -22,7 +22,7 @@ test('phone sends, desktop receives and copies, then clears', async ({ browser }
         if (req.method() === 'POST') {
           if (failNext) { failNext = false; return respond({message: 'mock failure'}, 500); }
           saved = { content: req.postDataJSON().content, updated_at: new Date().toISOString() };
-          return route.fulfill({ status: 201, headers });
+          return respond(saved, 201);
         }
         return respond(saved ? [saved] : []);
       }
@@ -40,7 +40,7 @@ test('phone sends, desktop receives and copies, then clears', async ({ browser }
     await page.getByRole('button', { name: 'Sign in' }).click();
     await expect(page.getByRole('heading', { name: 'Your shared clipboard.' })).toBeVisible();
   }
-  const prompt = '  Fotorealistisches Bild\nسلام دنیا 👋\n  ';
+  const prompt = '  START\n' + 'Fotorealistisches Bild – سلام دنیا 👋\n'.repeat(1500) + 'END_MARKER_12345  ';
   await phone.getByLabel('Text to send').fill(prompt);
   failNext = true;
   await phone.getByRole('button', { name: 'Send text' }).click();
@@ -50,13 +50,28 @@ test('phone sends, desktop receives and copies, then clears', async ({ browser }
   await expect(phone.getByLabel('Received text')).toHaveValue(prompt);
   await expect(phone.getByLabel('Text to send')).toHaveValue('');
   await expect(pc.getByLabel('Received text')).toHaveValue(prompt, { timeout: 12000 });
-  await pc.getByRole('button', { name: 'Copy text' }).click();
-  await expect(pc.getByText('Copied to your clipboard.')).toBeVisible();
+  await pc.getByRole('button', { name: 'Copy all text' }).click();
+  await expect(pc.getByText(/Copied all .* characters\./)).toBeVisible();
   expect(await pc.evaluate(() => navigator.clipboard.readText())).toBe(prompt);
+  // A denied Clipboard API must select/copy the complete text, not its visible portion.
+  await pc.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: () => Promise.reject(new Error('blocked')) });
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: () => false });
+  });
+  await pc.getByRole('button', { name: 'Copy all text' }).click();
+  await expect(pc.getByText(/All .* characters selected\./)).toBeVisible();
+  expect(await pc.locator('#received').evaluate((el: HTMLTextAreaElement) => [el.selectionStart,el.selectionEnd])).toEqual([0,prompt.length]);
+  // Reject over-limit input visibly without silently discarding part of the paste.
+  const oversized = 'a'.repeat(100_001);
+  await phone.getByLabel('Text to send').fill(oversized);
+  await expect(phone.getByLabel('Text to send')).toHaveValue(oversized);
+  await expect(phone.getByText(/over 100,000 limit/)).toBeVisible();
+  await expect(phone.getByRole('button',{name:'Send text'})).toBeDisabled();
+  await phone.getByRole('button',{name:'Reset'}).click();
   await pc.getByRole('button', { name: 'Clear' }).click();
   await expect(pc.getByLabel('Received text')).toHaveValue('');
   await expect(phone.getByLabel('Received text')).toHaveValue('', { timeout: 12000 });
-  await expect(phone.getByRole('button', { name: 'Copy text' })).toBeDisabled();
+  await expect(phone.getByRole('button', { name: 'Copy all text' })).toBeDisabled();
   await expect(phone.locator('body')).toHaveJSProperty('scrollWidth', 390);
   await pc.getByRole('button', {name:'Sign out'}).click();
   await expect(pc.getByRole('heading', {name:'Sign in'})).toBeVisible();
